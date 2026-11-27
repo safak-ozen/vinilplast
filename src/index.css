@@ -1,0 +1,9 @@
+@import "tailwindcss";
+
+body {
+  font-family: 'Figtree', sans-serif;
+  background-color: #f8fafc;
+  color: #283538;
+  margin: 0;
+  padding: 0;
+}
