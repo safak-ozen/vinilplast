@@ -351,20 +351,26 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
       )}
 
       {is3DOpen && profileSpec && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-2xl rounded-xl border border-[#283538] bg-[#111315] p-5 text-white shadow-2xl">
-            <div className="mb-3 flex items-start justify-between gap-4">
+        <div 
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          onClick={() => setIs3DOpen(false)}
+        >
+          <div 
+            className="w-full max-w-3xl rounded-2xl border border-slate-700/80 bg-[#111315] p-5 sm:p-6 text-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-start justify-between gap-4">
               <div>
-                <div className="text-[11px] font-mono uppercase tracking-wider text-[#F05A28]">
+                <div className="text-[11px] font-mono uppercase tracking-wider text-[#F05A28] mb-0.5">
                   {product.baseCode} • {selectedLength} • {selectedFinish}
                 </div>
-                <h4 className="text-base font-bold text-white">{product.name}</h4>
+                <h4 className="text-base sm:text-lg font-bold text-white">{product.name}</h4>
               </div>
               <button
                 type="button"
                 onClick={() => setIs3DOpen(false)}
                 aria-label="Kapat"
-                className="rounded-lg border border-[#283538] p-1.5 text-slate-300 hover:bg-[#283538] hover:text-white transition-colors"
+                className="rounded-lg border border-slate-700/80 p-2 text-slate-300 hover:bg-[#283538] hover:text-white transition-colors cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -376,9 +382,14 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
               finishLabel={selectedFinish}
             />
 
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-              <span>Sürükle: Döndür • Tekerlek: Yakınlaştır • Sağ tık: Kaydır</span>
-              <span className="font-mono text-slate-300">{product.sectionDimensions}</span>
+            <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+              <span className="flex items-center gap-1.5 text-slate-400">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#F05A28]" />
+                Sürükle: Döndür • Tekerlek: Yakınlaştır • Sağ tık: Kaydır
+              </span>
+              <span className="font-mono text-slate-300 bg-slate-900/60 px-2.5 py-1 rounded border border-slate-800">
+                {product.sectionDimensions}
+              </span>
             </div>
           </div>
         </div>

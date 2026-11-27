@@ -1,6 +1,7 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { Lightbulb, RotateCcw } from 'lucide-react';
 import type { ProfileGeometrySpec } from '../types/profile';
 
 interface ProfileViewer3DProps {
@@ -62,19 +63,57 @@ export const ProfileViewer3D: React.FC<ProfileViewer3DProps> = ({
   finishLabel,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const [isLightOn, setIsLightOn] = useState(false);
+
+  // Polikarbon üst kapak / difüzör içeren aydınlatma profillerini tespit et
+  const hasLighting = spec.parts.some((p) => p.materialKind === 'polycarbonate');
+
+  const lightControllerRef = useRef<{
+    setLight: (on: boolean) => void;
+    resetView: () => void;
+  } | null>(null);
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
-    const width = container.clientWidth || 640;
-    const height = container.clientHeight || 380;
-    const lengthMm = parseLengthMm(lengthLabel, spec.defaultLengthMm);
+    const width = container.clientWidth || 680;
+    const height = container.clientHeight || 400;
+
+    // Kesit boyutlarını hesapla
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+
+    for (const part of spec.parts) {
+      for (const pt of part.points) {
+        minX = Math.min(minX, pt.x);
+        maxX = Math.max(maxX, pt.x);
+        minY = Math.min(minY, pt.y);
+        maxY = Math.max(maxY, pt.y);
+      }
+    }
+
+    const crossWidth = maxX > minX ? maxX - minX : 40;
+    const crossHeight = maxY > minY ? maxY - minY : 20;
+    const crossDim = Math.max(crossWidth, crossHeight, 20);
+
+    const parsedLengthMm = parseLengthMm(lengthLabel, spec.defaultLengthMm);
+
+    // Uzun profillerde (1m, 3m, 4m) modelin mikroskobik ince bir çizgiye dönüşmemesi
+    // ve kullanıcının başlangıç kesit detaylarını yakından net inceleyebilmesi için
+    // dengeli ve estetik görsel numune derinliği (90 - 220 mm arası)
+    const visualDepth = Math.min(
+      Math.max(crossDim * 2.8, 90),
+      Math.max(90, Math.min(parsedLengthMm, 220))
+    );
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#181d20');
+    scene.background = new THREE.Color('#111315');
 
-    const camera = new THREE.PerspectiveCamera(40, width / height, 0.5, 30000);
+    // 38° FOV ile izometrik teknik çizim açısına yakın perspektif
+    const camera = new THREE.PerspectiveCamera(38, width / height, 0.5, 10000);
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
       powerPreference: 'high-performance',
@@ -82,25 +121,27 @@ export const ProfileViewer3D: React.FC<ProfileViewer3DProps> = ({
     renderer.setSize(width, height);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.1;
+    renderer.toneMappingExposure = 1.15;
     container.appendChild(renderer.domElement);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
 
-    const ambient = new THREE.AmbientLight(0xffffff, 0.9);
-    const keyLight = new THREE.DirectionalLight(0xffffff, 1.6);
-    keyLight.position.set(220, 340, 260);
+    // Ortam ve yönlü stüdyo ışıkları
+    const ambient = new THREE.AmbientLight(0xffffff, 0.85);
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.7);
+    keyLight.position.set(200, 320, 260);
     const fillLight = new THREE.DirectionalLight(0xcbd5e1, 0.75);
-    fillLight.position.set(-220, 120, -200);
-    const rimLight = new THREE.DirectionalLight(0xf05a28, 0.45);
-    rimLight.position.set(-180, -140, 160);
+    fillLight.position.set(-200, 120, -180);
+    const rimLight = new THREE.DirectionalLight(0xf05a28, 0.4);
+    rimLight.position.set(-160, -120, 160);
     scene.add(ambient, keyLight, fillLight, rimLight);
 
     const group = new THREE.Group();
     const geometries: THREE.BufferGeometry[] = [];
     const materials: THREE.Material[] = [];
-    const edgesList: THREE.LineSegments[] = [];
+    const diffuserMaterials: THREE.MeshStandardMaterial[] = [];
 
     for (const part of spec.parts) {
       if (part.points.length < 3) continue;
@@ -126,11 +167,11 @@ export const ProfileViewer3D: React.FC<ProfileViewer3DProps> = ({
       }
 
       const geometry = new THREE.ExtrudeGeometry(shape, {
-        depth: Math.max(10, lengthMm),
+        depth: visualDepth,
         bevelEnabled: false,
-        curveSegments: 20,
+        curveSegments: 24,
       });
-      geometry.translate(0, 0, -Math.max(10, lengthMm) / 2);
+      geometry.translate(0, 0, -visualDepth / 2);
 
       const appearance = resolveFinishAppearance(
         finishLabel,
@@ -140,7 +181,9 @@ export const ProfileViewer3D: React.FC<ProfileViewer3DProps> = ({
       );
 
       const isAluminum = part.materialKind === 'aluminum';
+      const isPolycarb = part.materialKind === 'polycarbonate';
       const isTransparent = appearance.opacity < 1;
+
       const material = new THREE.MeshStandardMaterial({
         color: appearance.color,
         metalness: part.metalness ?? (isAluminum ? 0.88 : 0.05),
@@ -150,22 +193,25 @@ export const ProfileViewer3D: React.FC<ProfileViewer3DProps> = ({
         side: THREE.DoubleSide,
       });
 
+      if (isPolycarb) {
+        diffuserMaterials.push(material);
+      }
+
       const mesh = new THREE.Mesh(geometry, material);
       group.add(mesh);
 
       // Profil kesit ve kenar okunurluğu için hafif kenar çizgisi
       const edgesGeo = new THREE.EdgesGeometry(geometry, 28);
       const edgesMat = new THREE.LineBasicMaterial({
-        color: isAluminum ? '#e2e8f0' : '#94a3b8',
+        color: isAluminum ? '#e2e8f0' : isPolycarb ? '#cbd5e1' : '#94a3b8',
         transparent: true,
-        opacity: 0.25,
+        opacity: 0.28,
       });
       const lines = new THREE.LineSegments(edgesGeo, edgesMat);
       group.add(lines);
 
       geometries.push(geometry, edgesGeo);
       materials.push(material, edgesMat);
-      edgesList.push(lines);
     }
 
     scene.add(group);
@@ -173,22 +219,101 @@ export const ProfileViewer3D: React.FC<ProfileViewer3DProps> = ({
     const box = new THREE.Box3().setFromObject(group);
     const center = box.getCenter(new THREE.Vector3());
     const size = box.getSize(new THREE.Vector3());
-    const maxDim = Math.max(size.x, size.y, size.z, 60);
+    const diag = Math.sqrt(size.x * size.x + size.y * size.y + size.z * size.z);
+    const dist = diag * 1.05;
 
-    // Modele göre ölçeklenmiş teknik grid zemini
-    const gridSize = Math.max(240, Math.ceil((maxDim * 2.2) / 50) * 50);
-    const divisions = Math.min(60, Math.max(12, Math.round(gridSize / 25)));
-    const gridHelper = new THREE.GridHelper(gridSize, divisions, '#3b4852', '#263038');
-    gridHelper.position.set(center.x, box.min.y - Math.max(2, size.y * 0.08), center.z);
+    // Teknik zemin gridi
+    const gridSize = Math.max(200, Math.ceil((diag * 2.2) / 40) * 40);
+    const divisions = Math.min(36, Math.max(16, Math.round(gridSize / 15)));
+    const gridHelper = new THREE.GridHelper(gridSize, divisions, '#384650', '#1c242a');
+    gridHelper.position.set(center.x, box.min.y - Math.max(1.5, size.y * 0.05), center.z);
     scene.add(gridHelper);
 
-    controls.target.copy(center);
-    camera.position.set(
-      center.x + maxDim * 0.95,
-      center.y + maxDim * 0.65,
-      center.z + maxDim * 0.55
+    // KULLANICI TALEBİ:
+    // Başlangıç ucu (ön kesit yüzü) SOL ALTA bakan,
+    // ürün gövdesi SAĞ ÜSTE doğru uzanan,
+    // ve üst kapak/difüzörü net gösteren yakınlaştırılmış İZOMETRİK açı:
+    const defaultCamPos = new THREE.Vector3(
+      center.x + dist * 0.92,
+      center.y + dist * 0.72,
+      center.z + dist * 1.15
     );
+
+    camera.position.copy(defaultCamPos);
+    controls.target.copy(center);
     controls.update();
+
+    // LED Aydınlatma Işık Grubu (Kanal içi homojen lineer ışık simülasyonu)
+    const ledLightsGroup = new THREE.Group();
+    const lightColor = 0xfffaee; // 4000K sıcak-beyaz doğal LED ışığı
+    const lightDist = Math.max(crossDim * 3.5, 140);
+    const lightIntensity = 2.6;
+
+    const p1 = new THREE.PointLight(lightColor, lightIntensity, lightDist, 1.2);
+    p1.position.set(center.x, center.y + size.y * 0.05, center.z + size.z * 0.3);
+
+    const p2 = new THREE.PointLight(lightColor, lightIntensity, lightDist, 1.2);
+    p2.position.set(center.x, center.y + size.y * 0.05, center.z);
+
+    const p3 = new THREE.PointLight(lightColor, lightIntensity, lightDist, 1.2);
+    p3.position.set(center.x, center.y + size.y * 0.05, center.z - size.z * 0.3);
+
+    ledLightsGroup.add(p1, p2, p3);
+
+    // Kanal içinde yanan LED şerit taban çizgisi
+    const ledStripGeo = new THREE.BoxGeometry(
+      Math.max(2, crossWidth * 0.25),
+      0.8,
+      visualDepth * 0.94
+    );
+    const ledStripMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.95,
+    });
+    const ledStripMesh = new THREE.Mesh(ledStripGeo, ledStripMat);
+    ledStripMesh.position.set(center.x, center.y - size.y * 0.15, center.z);
+    ledLightsGroup.add(ledStripMesh);
+
+    geometries.push(ledStripGeo);
+    materials.push(ledStripMat);
+
+    ledLightsGroup.visible = isLightOn;
+    scene.add(ledLightsGroup);
+
+    // Başlangıç aydınlatma durumunu senkronize et
+    if (isLightOn) {
+      diffuserMaterials.forEach((mat) => {
+        mat.emissive.set('#fff6e6');
+        mat.emissiveIntensity = 2.8;
+        mat.roughness = 0.35;
+        mat.needsUpdate = true;
+      });
+    }
+
+    // Controller ref'i dış state değişikliklerine bağla
+    lightControllerRef.current = {
+      setLight: (on: boolean) => {
+        ledLightsGroup.visible = on;
+        diffuserMaterials.forEach((mat) => {
+          if (on) {
+            mat.emissive.set('#fff6e6');
+            mat.emissiveIntensity = 2.8;
+            mat.roughness = 0.35;
+          } else {
+            mat.emissive.set(0x000000);
+            mat.emissiveIntensity = 0;
+            mat.roughness = 0.28;
+          }
+          mat.needsUpdate = true;
+        });
+      },
+      resetView: () => {
+        controls.target.copy(center);
+        camera.position.copy(defaultCamPos);
+        controls.update();
+      },
+    };
 
     let rafId = 0;
     const animate = () => {
@@ -200,8 +325,8 @@ export const ProfileViewer3D: React.FC<ProfileViewer3DProps> = ({
 
     const handleResize = () => {
       if (!container) return;
-      const w = container.clientWidth || 640;
-      const h = container.clientHeight || 380;
+      const w = container.clientWidth || 680;
+      const h = container.clientHeight || 400;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
@@ -217,17 +342,69 @@ export const ProfileViewer3D: React.FC<ProfileViewer3DProps> = ({
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
       scene.remove(gridHelper);
+      scene.remove(ledLightsGroup);
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
       }
+      lightControllerRef.current = null;
     };
   }, [spec, lengthLabel, finishLabel]);
 
+  // Işık butonu tıklandığında Three.js sahnesini yeniden yüklemeden dinamik güncelle
+  useEffect(() => {
+    if (lightControllerRef.current) {
+      lightControllerRef.current.setLight(isLightOn);
+    }
+  }, [isLightOn]);
+
   return (
-    <div
-      ref={containerRef}
-      className="h-[380px] w-full overflow-hidden rounded-lg border border-[#283538] bg-[#181d20]"
-    />
+    <div className="relative w-full overflow-hidden rounded-xl border border-slate-700/80 bg-[#111315] shadow-inner">
+      <div ref={containerRef} className="h-[400px] w-full" />
+
+      {/* Üst Butonlar (Minimal Aydınlatma Butonu ve İzometrik Açı Butonu) */}
+      <div className="absolute top-3 left-3 right-3 flex items-center justify-between pointer-events-none">
+        {hasLighting ? (
+          <button
+            type="button"
+            onClick={() => setIsLightOn((prev) => !prev)}
+            className={`pointer-events-auto flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold backdrop-blur-md border transition-all duration-300 shadow-lg cursor-pointer ${
+              isLightOn
+                ? 'bg-amber-400/25 text-amber-300 border-amber-400/60 shadow-[0_0_20px_rgba(251,191,36,0.45)]'
+                : 'bg-[#111315]/85 text-slate-300 border-slate-700/80 hover:bg-[#283538] hover:text-white'
+            }`}
+            title={
+              isLightOn
+                ? 'LED Aydınlatmayı Kapat'
+                : 'LED Aydınlatmayı Aç (Canlı Simülasyon)'
+            }
+          >
+            <Lightbulb
+              className={`w-3.5 h-3.5 transition-transform duration-300 ${
+                isLightOn
+                  ? 'text-amber-300 scale-110 drop-shadow-[0_0_6px_rgba(251,191,36,0.9)]'
+                  : 'text-slate-400'
+              }`}
+            />
+            <span>{isLightOn ? 'LED Aydınlatma: Açık' : 'LED Işık Aç'}</span>
+            {isLightOn && (
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+            )}
+          </button>
+        ) : (
+          <div />
+        )}
+
+        <button
+          type="button"
+          onClick={() => lightControllerRef.current?.resetView()}
+          className="pointer-events-auto flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium bg-[#111315]/85 text-slate-300 border border-slate-700/80 hover:bg-[#283538] hover:text-white backdrop-blur-md transition-all shadow cursor-pointer"
+          title="Varsayılan İzometrik Açıya Dön"
+        >
+          <RotateCcw className="w-3 h-3 text-[#F05A28]" />
+          <span>İzometrik Açı</span>
+        </button>
+      </div>
+    </div>
   );
 };
